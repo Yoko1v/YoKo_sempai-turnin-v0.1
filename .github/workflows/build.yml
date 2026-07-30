@@ -1,0 +1,89 @@
+name: Compilar Turnip Custom 30FPS Stable
+
+on:
+  workflow_dispatch: # Permite ejecutar la compilación manualmente desde tu celular
+
+jobs:
+  build-turnip:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Actualizar sistema e instalar dependencias
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-pip ninja-build git ccache wget unzip
+          pip3 install meson mako
+
+      - name: Descargar Android NDK (r26b)
+        run: |
+          wget -q https://dl.google.com/android/repository/android-ndk-r26b-linux.zip
+          unzip -q android-ndk-r26b-linux.zip
+          echo "NDK_PATH=$GITHUB_WORKSPACE/android-ndk-r26b" >> $GITHUB_ENV
+
+      - name: Clonar código fuente de Mesa (Rama estable bleeding-edge)
+        run: |
+          git clone --depth 1 https://gitlab.freedesktop.org/mesa/mesa.git mesa
+
+      - name: Configurar cross-compilador (Optimizaciones de alta eficiencia)
+        run: |
+          cd mesa
+          
+          # Archivo de configuración para arquitectura ARM64 de Snapdragon
+          cat <<EOF > android-aarch64.txt
+          [binaries]
+          c = '$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android34-clang'
+          cpp = '$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android34-clang++'
+          ar = '$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar'
+          strip = '$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip'
+          pkg-config = 'false'
+
+          [system]
+          system = 'android'
+          cpu_family = 'aarch64'
+          cpu = 'armv8-a'
+          endian = 'little'
+          EOF
+
+          # Configuración con Meson:
+          # -O3 y LTO activados para máxima eficiencia energética (menos uso de CPU = menos calor)
+          meson setup build-out \
+            --cross-file android-aarch64.txt \
+            -Dbuildtype=release \
+            -Db_lto=true \
+            -Dplatforms=android \
+            -Dplatform-sdk-version=34 \
+            -Dvulkan-drivers=freedreno \
+            -Dgallium-drivers= \
+            -Dfreedreno-kgsl=true \
+            -Dshader-cache=enabled
+
+      - name: Compilar Driver Turnip
+        run: |
+          cd mesa
+          ninja -C build-out src/freedreno/vulkan/libvulkan_freedreno.so
+
+      - name: Empaquetar Driver (.zip para Emuladores)
+        run: |
+          mkdir -p driver_package
+          cp mesa/build-out/src/freedreno/vulkan/libvulkan_freedreno.so driver_package/
+
+          # Crear metadatos para AdrenoTools
+          cat <<EOF > driver_package/meta.json
+          {
+            "name": "Mesa Turnip Custom (30FPS Efficient Build)",
+            "author": "TuNombre",
+            "version": "v26.x-custom",
+            "vendor": "Mesa",
+            "driverVersion": "26.x",
+            "minApi": 29,
+            "libraryName": "libvulkan_freedreno.so"
+          }
+          EOF
+
+          cd driver_package
+          zip -r ../Turnip-Custom-30FPS-Optimized.zip ./*
+
+      - name: Subir Driver Compilado (Artifact)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Turnip-Custom-30FPS-Optimized
+          path: Turnip-Custom-30FPS-Optimized.zip
